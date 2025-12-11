@@ -1,0 +1,577 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>WellTrack — Daily Wellness & Habit Tracker</title>
+  <!--
+    Usage:
+    1. Save this file as welltrack.html and open in a modern browser.
+    2. Add habits, set daily goals and mark progress. Data is stored in localStorage.
+    3. Use Export/Import to backup or restore.
+    4. Enable notifications (browser will ask permission).
+  -->
+  <style>
+    :root{
+      --bg:#f5f7fb; --card:#ffffff; --muted:#6b7280; --accent:#4f46e5;
+      --good:#10b981; --bad:#ef4444; --glass: rgba(15,23,42,0.04);
+      --radius:12px;
+    }
+    [data-theme="dark"]{ --bg:#0b1220; --card:#071124; --muted:#9aa5bf; --glass: rgba(255,255,255,0.04); color:#e6eef8; }
+    *{box-sizing:border-box;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial}
+    body{margin:0;background:var(--bg);padding:18px;color:#071124}
+    header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+    h1{margin:0;font-size:20px}
+    .layout{display:grid;grid-template-columns:320px 1fr;gap:16px;margin-top:16px}
+    .panel{background:var(--card);border-radius:var(--radius);padding:12px;box-shadow:0 8px 30px rgba(2,6,23,0.06)}
+    .small{font-size:13px;color:var(--muted)}
+    button{cursor:pointer}
+    .btn{background:var(--accent);color:#fff;padding:8px 10px;border-radius:10px;border:0}
+    .ghost{background:transparent;border:1px solid var(--glass);padding:8px;border-radius:10px}
+    /* left column */
+    .left .form-row{display:flex;gap:8px;margin-bottom:8px}
+    input, select, textarea{padding:8px;border-radius:8px;border:1px solid rgba(15,23,42,0.06);width:100%}
+    label{display:block;font-size:13px;margin-bottom:6px}
+    .habit-list{display:flex;flex-direction:column;gap:8px;margin-top:8px;max-height:360px;overflow:auto}
+    .habit-card{padding:10px;border-radius:10px;background:linear-gradient(180deg,#fff,#fbfdff);display:flex;justify-content:space-between;align-items:center}
+    .progress{height:8px;background:var(--glass);border-radius:8px;margin-top:8px;overflow:hidden}
+    .progress > i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),#06b6d4);width:0%}
+    /* main column */
+    .top-row{display:flex;gap:12px;align-items:center;justify-content:space-between}
+    .metrics{display:flex;gap:12px;align-items:center}
+    .metric{background:var(--card);padding:8px;border-radius:10px;min-width:120px;text-align:center}
+    .grid-2{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
+    canvas{width:100%;height:220px;background:transparent;border-radius:8px}
+    .calendar{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin-top:8px}
+    .day{padding:6px;text-align:center;border-radius:8px;background:var(--card);cursor:pointer}
+    .day.active{outline:2px solid var(--accent)}
+    .history-list{max-height:240px;overflow:auto;margin-top:8px}
+    .chip{display:inline-block;padding:6px 8px;border-radius:999px;background:var(--glass);font-size:13px;margin-right:6px}
+    footer{margin-top:18px;color:var(--muted);font-size:13px;text-align:center}
+    @media (max-width:900px){ .layout{grid-template-columns:1fr} .calendar{display:none} }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>WellTrack</h1>
+      <div class="small">Daily wellness & habit tracker with visual progress</div>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center">
+      <button class="ghost" id="exportBtn">Export</button>
+      <button class="ghost" id="importBtn">Import</button>
+      <input type="file" id="importFile" accept="application/json" style="display:none" />
+      <button class="ghost" id="themeToggle">Dark</button>
+      <button class="ghost" id="notifToggle">Enable Reminders</button>
+      <button class="btn" id="addDemo">+ Add Demo Habit</button>
+    </div>
+  </header>
+
+  <main class="layout" id="app">
+    <!-- Left: Habit form + list -->
+    <aside class="panel left">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <strong>Manage Habits</strong>
+        <small class="small" id="streakSummary">Streak: 0</small>
+      </div>
+
+      <div style="margin-top:10px">
+        <label>Habit name</label>
+        <input id="habitName" placeholder="e.g., Morning walk" />
+        <div class="form-row">
+          <div style="flex:1">
+            <label>Daily goal (times)</label>
+            <input id="habitGoal" type="number" min="1" value="1" />
+          </div>
+          <div style="width:140px">
+            <label>Category</label>
+            <select id="habitCat">
+              <option>Health</option><option>Fitness</option><option>Study</option><option>Sleep</option><option>Mental</option><option>Custom</option>
+            </select>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;margin-top:8px">
+          <input id="habitReminder" type="time" style="width:140px" />
+          <button class="btn" id="saveHabitBtn">Save</button>
+          <button class="ghost" id="clearForm">Clear</button>
+        </div>
+        <div class="small" style="margin-top:8px">Set a reminder time (optional) per habit.</div>
+      </div>
+
+      <div style="margin-top:12px;display:flex;justify-content:space-between;align-items:center">
+        <strong>Your Habits</strong>
+        <div><span class="small" id="habCount">0</span> habits</div>
+      </div>
+
+      <div id="habitList" class="habit-list"></div>
+    </aside>
+
+    <!-- Right: Dashboard -->
+    <section class="panel">
+      <div class="top-row">
+        <div>
+          <strong>Today</strong>
+          <div class="small" id="todayLabel"></div>
+        </div>
+        <div class="metrics">
+          <div class="metric">
+            <div class="small">Mood</div>
+            <select id="moodSelect"><option>🙂</option><option>😊</option><option>😐</option><option>😔</option><option>😴</option></select>
+          </div>
+          <div class="metric">
+            <div class="small">Sleep (hrs)</div>
+            <input id="sleepHours" type="number" min="0" step="0.5" style="width:60px;text-align:center" />
+          </div>
+          <div class="metric">
+            <div class="small">Water (ml)</div>
+            <input id="water" type="number" min="0" style="width:70px;text-align:center" />
+          </div>
+          <div class="metric">
+            <div class="small">Save</div>
+            <button class="ghost" id="saveMetrics">Save</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2" style="margin-top:12px">
+        <div class="panel" style="padding:10px">
+          <strong>Progress (7 days)</strong>
+          <canvas id="barChart" width="600" height="220"></canvas>
+        </div>
+        <div class="panel" style="padding:10px">
+          <strong>Streaks & Compliance</strong>
+          <div style="margin-top:8px" id="insights"></div>
+          <canvas id="donutChart" width="300" height="220" style="margin-top:8px"></canvas>
+        </div>
+      </div>
+
+      <div style="margin-top:12px" class="panel">
+        <strong>Calendar</strong>
+        <div class="calendar" id="calendar"></div>
+        <div style="margin-top:8px" class="small">Click a day to view logs.</div>
+        <div id="dayLogs" style="margin-top:8px"></div>
+      </div>
+
+      <div style="margin-top:12px" class="panel">
+        <strong>History (recent)</strong>
+        <div id="history" class="history-list"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    Built with HTML/CSS/JS • Data stored locally • Use Export to back up.
+    <div style="margin-top:6px"><button class="ghost" id="clearAll">Clear All Data</button></div>
+  </footer>
+
+  <script>
+    /***********************
+     WellTrack — main logic
+     - light-weight offline tracker
+     - persistence in localStorage
+    ***********************/
+
+    // -------- storage & initial state --------
+    const STORAGE_KEY = 'welltrack_v1';
+    let store = loadStore();
+    let selectedDate = new Date();
+    let remindersEnabled = false;
+
+    function loadStore(){
+      const s = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+      s.habits = s.habits || []; // each: {id,name,goal,cat,reminder,history: {date: 'YYYY-MM-DD', count}}
+      s.metrics = s.metrics || {}; // keyed by date: {mood, sleep, water}
+      s.history = s.history || []; // recent events list {id,habitId,date,count,when}
+      return s;
+    }
+    function saveStore(){ localStorage.setItem(STORAGE_KEY, JSON.stringify(store)); }
+
+    // -------- helpers --------
+    const byId = id => document.getElementById(id);
+    const todayISO = d => new Date(d.getFullYear(), d.getMonth(), d.getDate()).toISOString().split('T')[0];
+    function uid(prefix='id'){ return prefix+'-'+Math.random().toString(36).slice(2,9); }
+
+    // -------- UI wiring --------
+    // elements
+    const habitNameEl = byId('habitName'), habitGoalEl = byId('habitGoal'), habitCatEl = byId('habitCat'), habitRemEl = byId('habitReminder');
+    const saveHabitBtn = byId('saveHabitBtn'), clearFormBtn = byId('clearForm'), habitListEl = byId('habitList'), habCountEl = byId('habCount');
+    const todayLabelEl = byId('todayLabel'), moodSelect = byId('moodSelect'), sleepHours = byId('sleepHours'), waterEl = byId('water'), saveMetricsBtn = byId('saveMetrics');
+    const barCanvas = byId('barChart'), donutCanvas = byId('donutChart'), insightsEl = byId('insights'), historyEl = byId('history');
+    const calendarEl = byId('calendar'), dayLogsEl = byId('dayLogs');
+    const exportBtn = byId('exportBtn'), importBtn = byId('importBtn'), importFile = byId('importFile');
+    const themeToggle = byId('themeToggle'), notifToggle = byId('notifToggle'), addDemo = byId('addDemo'), clearAll = byId('clearAll');
+
+    // initial render
+    function init(){
+      // set date display
+      todayLabelEl.textContent = new Date().toLocaleDateString();
+      // restore metrics for today
+      const t = todayISO(new Date());
+      if(store.metrics[t]){ moodSelect.value = store.metrics[t].mood || ''; sleepHours.value = store.metrics[t].sleep || ''; waterEl.value = store.metrics[t].water || ''; }
+      renderHabits();
+      renderCharts();
+      buildCalendar();
+      renderHistory();
+      bindEvents();
+      checkNotificationsPermission();
+      scheduleTodayReminders();
+    }
+
+    // -------- habits CRUD & progress --------
+    function renderHabits(){
+      habitListEl.innerHTML = '';
+      store.habits.forEach(h => {
+        const card = document.createElement('div'); card.className='habit-card';
+        const progressPercent = getTodayProgress(h) / h.goal * 100;
+        card.innerHTML = `
+          <div style="flex:1">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <div><strong>${escape(h.name)}</strong> <div class="small">${escape(h.cat)}</div></div>
+              <div class="small">Goal: ${h.goal}</div>
+            </div>
+            <div class="progress"><i style="width:${Math.min(100,progressPercent)}%"></i></div>
+            <div style="margin-top:8px;">Today: <strong>${getTodayProgress(h)}</strong> / ${h.goal}</div>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:6px;margin-left:12px">
+            <button class="btn" onclick="increment('${h.id}')">+</button>
+            <button class="ghost" onclick="editHabit('${h.id}')">Edit</button>
+            <button class="ghost" onclick="removeHabit('${h.id}')">Del</button>
+          </div>
+        `;
+        habitListEl.appendChild(card);
+      });
+      habCountEl.textContent = store.habits.length;
+      updateStreakSummary();
+    }
+
+    function addOrUpdateHabit(){
+      const name = habitNameEl.value.trim();
+      const goal = Math.max(1, Number(habitGoalEl.value) || 1);
+      const cat = habitCatEl.value;
+      const rem = habitRemEl.value || null;
+      if(!name){ alert('Enter habit name'); return; }
+      const editingId = habitNameEl.dataset.editing;
+      if(editingId){
+        const h = store.habits.find(x=>x.id===editingId);
+        if(h){ h.name = name; h.goal = goal; h.cat = cat; h.reminder = rem; }
+        delete habitNameEl.dataset.editing;
+      } else {
+        store.habits.push({ id: uid('habit'), name, goal, cat, reminder: rem });
+      }
+      clearForm();
+      saveStore();
+      renderHabits();
+      renderCharts();
+      scheduleTodayReminders();
+    }
+
+    function editHabit(id){
+      const h = store.habits.find(x=>x.id===id);
+      if(!h) return;
+      habitNameEl.value = h.name;
+      habitGoalEl.value = h.goal;
+      habitCatEl.value = h.cat;
+      habitRemEl.value = h.reminder || '';
+      habitNameEl.dataset.editing = h.id;
+      window.scrollTo({top:0,behavior:'smooth'});
+    }
+
+    function removeHabit(id){
+      if(!confirm('Delete habit?')) return;
+      store.habits = store.habits.filter(x=>x.id!==id);
+      // remove history events for the habit
+      store.history = store.history.filter(h=>h.habitId !== id);
+      saveStore(); renderHabits(); renderCharts(); renderHistory(); buildCalendar();
+    }
+
+    // increment progress for today and save history
+    function increment(habitId){
+      const date = todayISO(new Date());
+      // find or create today's history entry per habit inside store.history
+      const entry = store.history.find(e=>e.habitId===habitId && e.date===date);
+      if(entry) entry.count++;
+      else store.history.push({ id: uid('ev'), habitId, date, count:1, when: new Date().toISOString() });
+      saveStore(); renderHabits(); renderCharts(); renderHistory();
+    }
+
+    function getTodayProgress(habit){
+      const date = todayISO(new Date());
+      const entry = store.history.find(e=>e.habitId===habit.id && e.date===date);
+      return entry ? entry.count : 0;
+    }
+
+    // -------- metrics (mood/sleep/water) --------
+    function saveMetrics(){
+      const date = todayISO(new Date());
+      store.metrics[date] = { mood: moodSelect.value, sleep: sleepHours.value || 0, water: waterEl.value || 0 };
+      saveStore();
+      alert('Metrics saved');
+      renderCharts();
+    }
+
+    // -------- charts (Canvas) --------
+    function renderCharts(){
+      renderBarChart();
+      renderDonut();
+      renderInsights();
+    }
+
+    // Bar chart: weekly completion % across last 7 days
+    function renderBarChart(){
+      const ctx = barCanvas.getContext('2d');
+      ctx.clearRect(0,0,barCanvas.width,barCanvas.height);
+      // prepare data: last 7 days
+      const days = [];
+      for(let i=6;i>=0;i--){ const d=new Date(); d.setDate(d.getDate()-i); days.push(todayISO(d)); }
+      const percents = days.map(day => {
+        const habitsCount = store.habits.length || 1;
+        const taken = store.habits.reduce((sum,h)=>{
+          const e = store.history.find(x=>x.habitId===h.id && x.date===day);
+          return sum + (e ? Math.min(e.count, h.goal) / h.goal : 0);
+        },0);
+        return Math.round((taken / Math.max(1,habitsCount)) * 100);
+      });
+      // draw bars
+      const w = barCanvas.width, h = barCanvas.height, pad=30;
+      const barW = (w - pad*2) / days.length * 0.6;
+      // axis labels
+      ctx.fillStyle = getComputedStyle(document.body).color;
+      ctx.font = '12px Inter, sans-serif';
+      percents.forEach((val,i)=>{
+        const x = pad + i*((w-pad*2)/days.length) + ((w-pad*2)/days.length - barW)/2;
+        const barH = (val/100)*(h - pad*1.8);
+        ctx.fillStyle = '#dbeafe';
+        ctx.fillRect(x, h- pad - barH, barW, barH);
+        ctx.fillStyle = getComputedStyle(document.body).color;
+        ctx.fillText(val+'%', x, h-pad-barH-6);
+        const label = new Date(days[i]).toLocaleDateString(undefined,{weekday:'short'});
+        ctx.fillText(label, x, h-6);
+      });
+    }
+
+    // Donut: today's total completion percent (avg across habits)
+    function renderDonut(){
+      const ctx = donutCanvas.getContext('2d');
+      ctx.clearRect(0,0,donutCanvas.width,donutCanvas.height);
+      const w = donutCanvas.width, h = donutCanvas.height, cx = w/2, cy = h/2, r=70;
+      const date = todayISO(new Date());
+      const avg = computeTodayCompliance();
+      const angle = (avg/100)*Math.PI*2;
+      // background circle
+      ctx.beginPath(); ctx.arc(cx,cy,r,0,Math.PI*2); ctx.fillStyle = '#0ea5e966'; ctx.fill();
+      // progress arc
+      ctx.beginPath(); ctx.moveTo(cx,cy); ctx.fillStyle = '#4f46e5'; ctx.arc(cx,cy,r,-Math.PI/2, -Math.PI/2 + angle); ctx.lineTo(cx,cy); ctx.fill();
+      // inner circle
+      ctx.beginPath(); ctx.arc(cx,cy,r*0.6,0,Math.PI*2); ctx.fillStyle = getComputedStyle(document.body).backgroundColor || 'white'; ctx.fill();
+      // text
+      ctx.fillStyle = getComputedStyle(document.body).color;
+      ctx.font='16px Inter, sans-serif';
+      ctx.textAlign='center';
+      ctx.fillText(avg + '%', cx, cy+6);
+    }
+
+    function computeTodayCompliance(){
+      if(store.habits.length===0) return 0;
+      const date = todayISO(new Date());
+      const sums = store.habits.reduce((sum,h)=>{
+        const e = store.history.find(x=>x.habitId===h.id && x.date===date);
+        const frac = e ? Math.min(e.count, h.goal) / h.goal : 0;
+        return sum + frac;
+      },0);
+      return Math.round((sums / store.habits.length)*100);
+    }
+
+    function renderInsights(){
+      const compliance = computeTodayCompliance();
+      const streak = computeStreak();
+      insightsEl.innerHTML = `<div class="small">Today's compliance: <strong>${compliance}%</strong></div>
+        <div class="small">Current streak (days with >=80%): <strong>${streak}</strong></div>`;
+    }
+
+    function computeStreak(){
+      // count consecutive days including today where compliance >=80
+      let streak=0;
+      for(let i=0;i<365;i++){
+        const d = new Date(); d.setDate(d.getDate()-i);
+        const iso = todayISO(d);
+        // calc compliance for iso
+        if(store.habits.length===0) break;
+        const sums = store.habits.reduce((sum,h)=>{
+          const e = store.history.find(x=>x.habitId===h.id && x.date===iso);
+          const frac = e ? Math.min(e.count, h.goal) / h.goal : 0;
+          return sum + frac;
+        },0);
+        const perc = Math.round((sums / store.habits.length)*100);
+        if(perc >= 80) streak++;
+        else break;
+      }
+      return streak;
+    }
+
+    // -------- calendar & day logs --------
+    function buildCalendar(){
+      calendarEl.innerHTML = '';
+      const now = new Date();
+      const month = now.getMonth(), year = now.getFullYear();
+      const daysInMonth = new Date(year, month+1,0).getDate();
+      for(let d=1; d<=daysInMonth; d++){
+        const dateObj = new Date(year,month,d);
+        const iso = todayISO(dateObj);
+        const dayEl = document.createElement('div'); dayEl.className='day';
+        dayEl.textContent = d;
+        // mark days with any history or metrics
+        const has = store.history.some(h=>h.date===iso) || store.metrics[iso];
+        if(has) dayEl.style.background = 'linear-gradient(180deg,#fff,#f8fafc)';
+        if(iso === todayISO(selectedDate)) dayEl.classList.add('active');
+        dayEl.onclick = ()=>{ selectedDate = dateObj; showDayLogs(iso); document.querySelectorAll('.day').forEach(x=>x.classList.remove('active')); dayEl.classList.add('active'); };
+        calendarEl.appendChild(dayEl);
+      }
+      showDayLogs(todayISO(selectedDate));
+    }
+
+    function showDayLogs(iso){
+      dayLogsEl.innerHTML = `<div class="small">Logs for ${new Date(iso).toLocaleDateString()}</div>`;
+      const metrics = store.metrics[iso];
+      if(metrics) dayLogsEl.innerHTML += `<div class="small">Mood: ${metrics.mood || '-'} • Sleep: ${metrics.sleep || '-'} • Water: ${metrics.water || '-'}</div>`;
+      const entries = store.history.filter(h=>h.date===iso);
+      if(entries.length===0) dayLogsEl.innerHTML += `<div class="small">No habit events</div>`;
+      else{
+        entries.forEach(e=>{
+          const habit = store.habits.find(x=>x.id===e.habitId) || {name:'(deleted)'};
+          dayLogsEl.innerHTML += `<div style="margin-top:6px"><strong>${escape(habit.name)}</strong> • ${e.count} • <span class="small">${new Date(e.when).toLocaleTimeString()}</span></div>`;
+        });
+      }
+    }
+
+    // -------- history list --------
+    function renderHistory(){
+      historyEl.innerHTML = '';
+      const recent = store.history.slice().sort((a,b)=> new Date(b.when) - new Date(a.when)).slice(0,30);
+      if(recent.length===0) historyEl.innerHTML = '<div class="small">No history yet</div>';
+      recent.forEach(e=>{
+        const habit = store.habits.find(x=>x.id===e.habitId) || {name:'(deleted)'};
+        const el = document.createElement('div');
+        el.style.padding='8px'; el.style.borderBottom='1px solid rgba(15,23,42,0.04)';
+        el.innerHTML = `<strong>${escape(habit.name)}</strong> <span class="small">• ${e.count} • ${new Date(e.when).toLocaleString()}</span>`;
+        historyEl.appendChild(el);
+      });
+    }
+
+    // -------- export/import & clear --------
+    exportBtn.onclick = ()=>{
+      const data = JSON.stringify(store,null,2);
+      const blob = new Blob([data],{type:'application/json'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href = url; a.download = 'welltrack-export.json'; a.click();
+      URL.revokeObjectURL(url);
+    };
+    importBtn.onclick = ()=> importFile.click();
+    importFile.onchange = (e)=>{
+      const f = e.target.files[0]; if(!f) return;
+      const reader = new FileReader(); reader.onload = ev => {
+        try{
+          const imported = JSON.parse(ev.target.result);
+          if(imported.habits && imported.history){
+            if(confirm('Merge imported data with existing? OK = Merge, Cancel = Replace')){
+              // merge
+              store.habits = mergedArray(store.habits, imported.habits, 'id');
+              store.history = mergedArray(store.history, imported.history, 'id');
+              store.metrics = {...store.metrics, ...(imported.metrics||{})};
+            } else store = imported;
+            saveStore(); init();
+            alert('Import complete');
+          } else alert('Invalid file');
+        }catch(err){ alert('Import failed: '+err.message); }
+      }; reader.readAsText(f);
+    };
+    function mergedArray(orig, imp, key){
+      const map = {}; orig.forEach(i=>map[i[key]] = i);
+      imp.forEach(i=> map[i[key]] = i); // overwritten by imported
+      return Object.values(map);
+    }
+    clearAll.onclick = ()=>{
+      if(confirm('Clear all data? This cannot be undone.')){ localStorage.removeItem(STORAGE_KEY); store = loadStore(); init(); alert('Cleared'); }
+    };
+
+    // -------- theme & notifications --------
+    themeToggle.onclick = ()=>{
+      const root = document.documentElement;
+      const isDark = root.getAttribute('data-theme') === 'dark';
+      root.setAttribute('data-theme', isDark ? 'light' : 'dark');
+      themeToggle.textContent = isDark ? 'Dark' : 'Light';
+    };
+
+    notifToggle.onclick = async ()=>{
+      if(Notification.permission === 'granted'){
+        alert('Notifications already allowed');
+        remindersEnabled = true; notifToggle.textContent = 'Reminders On';
+      } else {
+        const p = await Notification.requestPermission();
+        if(p === 'granted'){ remindersEnabled = true; notifToggle.textContent = 'Reminders On'; scheduleTodayReminders(); alert('Reminders enabled'); }
+        else alert('Notifications denied or blocked');
+      }
+    };
+
+    function checkNotificationsPermission(){
+      if(Notification && Notification.permission === 'granted'){ remindersEnabled = true; notifToggle.textContent = 'Reminders On'; }
+      else { remindersEnabled = false; notifToggle.textContent = 'Enable Reminders'; }
+    }
+
+    // schedule reminders for today's habits that have a reminder time
+    let _reminderTimeouts = [];
+    function clearScheduledReminders(){ _reminderTimeouts.forEach(t=>clearTimeout(t)); _reminderTimeouts = []; }
+    function scheduleTodayReminders(){
+      clearScheduledReminders();
+      if(!remindersEnabled && Notification.permission !== 'granted') return;
+      const today = todayISO(new Date());
+      store.habits.forEach(h=>{
+        if(!h.reminder) return;
+        // build today's datetime from time string HH:MM
+        const parts = h.reminder.split(':');
+        const dt = new Date(); dt.setHours(Number(parts[0]||0), Number(parts[1]||0), 0, 0);
+        const ms = dt.getTime() - Date.now();
+        if(ms > -60000){ // if not long past
+          const t = setTimeout(()=> notifyHabit(h), Math.max(ms,0));
+          _reminderTimeouts.push(t);
+        }
+      });
+    }
+    function notifyHabit(h){
+      if(Notification.permission === 'granted'){
+        const n = new Notification('Reminder: '+h.name, { body: `Time to complete "${h.name}"`, tag: h.id });
+        n.onclick = ()=> window.focus();
+      } else {
+        alert('Reminder: '+h.name);
+      }
+    }
+
+    // -------- utilities & little UX --------
+    function escape(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;'); }
+    function mergedPush(arr, item, key='id'){ if(!arr.some(x=>x[key]===item[key])) arr.push(item); }
+
+    // -------- event bindings --------
+    function bindEvents(){
+      saveHabitBtn.onclick = addOrUpdateHabit;
+      clearFormBtn.onclick = clearForm;
+      saveMetricsBtn.onclick = saveMetrics;
+      addDemo.onclick = addDemoHabit;
+      window.increment = increment; window.removeHabit = removeHabit; window.editHabit = editHabit;
+    }
+
+    function clearForm(){ habitNameEl.value=''; habitGoalEl.value=1; habitCatEl.value='Health'; habitRemEl.value=''; delete habitNameEl.dataset.editing; }
+
+    function addDemoHabit(){
+      store.habits.push({ id: uid('habit'), name: 'Morning Walk', goal:1, cat:'Fitness', reminder: '07:30' });
+      store.habits.push({ id: uid('habit'), name: 'Read', goal:1, cat:'Study', reminder: '20:00' });
+      saveStore(); renderHabits(); renderCharts(); buildCalendar(); scheduleTodayReminders();
+    }
+
+    // -------- initial run --------
+    init();
+
+    // when page gains focus, re-schedule reminders (fixes sleep/resume)
+    window.addEventListener('focus', ()=>{ scheduleTodayReminders(); });
+
+  </script>
+</body>
+</html>
