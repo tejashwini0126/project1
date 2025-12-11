@@ -1,0 +1,590 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>FitSphere — Fitness & Nutrition Tracker</title>
+  <!--
+  FitSphere — Fitness & Nutrition Tracker (single-file app)
+
+  Usage:
+  1. Save this file as fitsphere.html and open in a modern browser.
+  2. Add workouts (type, duration, calories burned) and meals (name, calories, macros).
+  3. Set a daily calorie goal and step goal in Settings.
+  4. Dashboard shows today's summary and 7-day charts (calories in vs out, steps).
+  5. Export/Import JSON to backup or restore data.
+  6. Data is stored locally in localStorage. Clearing storage will erase data.
+
+  Notes:
+  - Charts use Canvas API (no external libraries).
+  - Works fully offline (no server).
+  -->
+  <style>
+    :root{
+      --bg:#f5f7fb; --card:#ffffff; --accent:#0ea5e9; --accent2:#7c3aed;
+      --muted:#6b7280; --good:#10b981; --bad:#ef4444; --glass: rgba(15,23,42,0.04);
+      --radius:12px; --shadow: 0 8px 30px rgba(2,6,23,0.06);
+    }
+    [data-theme="dark"]{ --bg:#071124; --card:#071226; --muted:#9aa5bf; --glass: rgba(255,255,255,0.04); color:#e6eef8 }
+    *{box-sizing:border-box;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial}
+    body{margin:0;background:var(--bg);color:#071124;padding:18px}
+    header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+    h1{margin:0;font-size:20px}
+    .small{font-size:13px;color:var(--muted)}
+    .layout{display:grid;grid-template-columns:360px 1fr;gap:16px;margin-top:14px}
+    .panel{background:var(--card);border-radius:var(--radius);padding:12px;box-shadow:var(--shadow)}
+    .btn{background:var(--accent);color:white;border:0;padding:8px 10px;border-radius:10px;cursor:pointer}
+    .ghost{background:transparent;border:1px solid var(--glass);padding:8px;border-radius:8px;cursor:pointer}
+    input,select,textarea{padding:8px;border-radius:8px;border:1px solid rgba(15,23,42,0.06);width:100%}
+    label{display:block;font-size:13px;margin-bottom:6px}
+    .row{display:flex;gap:8px}
+    .col{flex:1}
+    .muted{color:var(--muted)}
+    /* left column */
+    .left .section{margin-bottom:12px}
+    .log-list{display:flex;flex-direction:column;gap:8px;max-height:320px;overflow:auto;margin-top:8px}
+    .entry{padding:8px;border-radius:10px;background:linear-gradient(180deg,#fff,#fbfdff);display:flex;justify-content:space-between;align-items:center}
+    .entry .meta{font-size:13px;color:var(--muted)}
+    /* main column */
+    .top-row{display:flex;gap:12px;align-items:center;justify-content:space-between}
+    .cards{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:12px}
+    .card{background:linear-gradient(180deg,#fff,#fbfdff);padding:12px;border-radius:10px}
+    canvas{width:100%;height:220px;border-radius:8px;background:transparent}
+    .chart-row{display:grid;grid-template-columns:2fr 1fr;gap:12px;margin-top:12px}
+    .history{max-height:240px;overflow:auto;margin-top:8px}
+    footer{margin-top:18px;color:var(--muted);font-size:13px;text-align:center}
+    @media (max-width:980px){ .layout{grid-template-columns:1fr} .cards{grid-template-columns:repeat(2,1fr)} .chart-row{grid-template-columns:1fr} }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>FitSphere</h1>
+      <div class="small">Fitness & Nutrition tracker with dashboard and charts</div>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center">
+      <button class="ghost" id="exportBtn">Export</button>
+      <button class="ghost" id="importBtn">Import</button>
+      <input id="importFile" type="file" accept="application/json" style="display:none" />
+      <button class="ghost" id="themeToggle">Dark</button>
+      <button class="btn" id="clearAll">Clear Data</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <!-- LEFT: Logging forms -->
+    <aside class="panel left">
+      <div class="section">
+        <strong>Quick Log — Workout</strong>
+        <div class="small">Add a workout (duration, calories burned)</div>
+        <div style="margin-top:8px">
+          <label>Type</label>
+          <select id="workType"><option>Running</option><option>Walking</option><option>Cycling</option><option>Strength</option><option>Yoga</option><option>Other</option></select>
+          <div class="row" style="margin-top:8px">
+            <div class="col">
+              <label>Duration (min)</label>
+              <input id="workDuration" type="number" min="1" />
+            </div>
+            <div style="width:140px">
+              <label>Calories</label>
+              <input id="workCalories" type="number" min="0" />
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;margin-top:8px">
+            <input id="workDate" type="date" style="flex:1" />
+            <button class="btn" id="saveWorkout">Save</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="section">
+        <strong>Quick Log — Meal</strong>
+        <div class="small">Add a meal (calories & macros)</div>
+        <div style="margin-top:8px">
+          <label>Meal name</label>
+          <input id="mealName" placeholder="e.g., Breakfast - Oats" />
+          <div class="row" style="margin-top:8px">
+            <div class="col">
+              <label>Calories</label>
+              <input id="mealCalories" type="number" min="0" />
+            </div>
+            <div class="col">
+              <label>Protein (g)</label>
+              <input id="mealProtein" type="number" min="0" />
+            </div>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <div class="col">
+              <label>Carbs (g)</label>
+              <input id="mealCarbs" type="number" min="0" />
+            </div>
+            <div class="col">
+              <label>Fats (g)</label>
+              <input id="mealFats" type="number" min="0" />
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;margin-top:8px">
+            <input id="mealDate" type="date" style="flex:1" />
+            <button class="btn" id="saveMeal">Save</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="section">
+        <strong>Goals & Settings</strong>
+        <div class="small">Set daily goals</div>
+        <div style="margin-top:8px">
+          <label>Daily Calorie Goal (kcal)</label>
+          <input id="goalCalories" type="number" min="0" />
+          <div class="row" style="margin-top:8px">
+            <div class="col">
+              <label>Daily Step Goal</label>
+              <input id="goalSteps" type="number" min="0" />
+            </div>
+            <div style="width:140px">
+              <label>Start of week</label>
+              <select id="weekStart"><option value="1">Mon</option><option value="0">Sun</option></select>
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;margin-top:8px">
+            <button class="btn" id="saveSettings">Save</button>
+            <button class="ghost" id="loadDemo">Demo Data</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="section">
+        <strong>Recent Logs</strong>
+        <div class="small">Latest workouts & meals</div>
+        <div id="recentList" class="log-list"></div>
+      </div>
+
+    </aside>
+
+    <!-- RIGHT: Dashboard -->
+    <section class="panel">
+      <div class="top-row">
+        <div>
+          <strong>Dashboard — Today</strong>
+          <div class="small" id="todayLabel"></div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <div class="small">Net kcal</div>
+          <div style="font-weight:700;font-size:18px" id="netKcal">0</div>
+        </div>
+      </div>
+
+      <div class="cards">
+        <div class="card">
+          <div class="small">Calories In (food)</div>
+          <div style="font-size:20px;font-weight:700" id="calIn">0 kcal</div>
+          <div class="small">Meals today</div>
+        </div>
+        <div class="card">
+          <div class="small">Calories Out (workouts)</div>
+          <div style="font-size:20px;font-weight:700" id="calOut">0 kcal</div>
+          <div class="small">Workouts today</div>
+        </div>
+        <div class="card">
+          <div class="small">Steps</div>
+          <div style="font-size:20px;font-weight:700" id="stepsToday">0</div>
+          <div class="small">Goal: <span id="stepsGoalDisplay">0</span></div>
+        </div>
+        <div class="card">
+          <div class="small">Calorie Goal</div>
+          <div style="font-size:20px;font-weight:700" id="goalDisplay">0 kcal</div>
+          <div class="small">Progress</div>
+        </div>
+      </div>
+
+      <div class="chart-row">
+        <div class="panel">
+          <strong>7-day Calories (In vs Out)</strong>
+          <canvas id="calChart" width="800" height="260"></canvas>
+        </div>
+        <div class="panel">
+          <strong>Weekly Steps</strong>
+          <canvas id="stepChart" width="300" height="260"></canvas>
+          <div class="small" style="margin-top:8px">Avg steps & progress</div>
+        </div>
+      </div>
+
+      <div style="margin-top:12px" class="panel">
+        <strong>History & Logs</strong>
+        <div class="small">Filter logs by day</div>
+        <div style="display:flex;gap:8px;margin-top:8px">
+          <input id="filterDate" type="date" />
+          <button class="ghost" id="filterBtn">Filter</button>
+          <button class="ghost" id="clearFilter">Clear</button>
+        </div>
+        <div class="history" id="historyList"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer>FitSphere • Local demo • Data stored in browser localStorage</footer>
+
+  <script>
+    /***************************************************
+     FitSphere App — single-file
+     - Data stored in localStorage under key FITSPHERE_V1
+     - Workouts schema: {id,date, type, durationMin, calories}
+     - Meals schema:    {id,date, name, calories, protein, carbs, fats}
+     - Settings: caloriesGoal, stepsGoal
+     ***************************************************/
+
+    // ---------- Storage ----------
+    const STORAGE_KEY = 'FITSPHERE_V1';
+    let store = loadStore();
+
+    function loadStore(){
+      try{
+        const s = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+        s.workouts = s.workouts || [];
+        s.meals = s.meals || [];
+        s.steps = s.steps || {}; // keyed by date => steps number
+        s.settings = s.settings || { caloriesGoal: 2000, stepsGoal: 8000, weekStart:1 };
+        return s;
+      }catch(e){
+        return { workouts:[], meals:[], steps:{}, settings:{ caloriesGoal:2000, stepsGoal:8000, weekStart:1 } };
+      }
+    }
+    function saveStore(){ localStorage.setItem(STORAGE_KEY, JSON.stringify(store)); }
+
+    // ---------- Helpers ----------
+    const $ = id => document.getElementById(id);
+    function uid(prefix='id'){ return prefix + '-' + Math.random().toString(36).slice(2,9); }
+    function todayISO(d=new Date()){ return new Date(d.getFullYear(), d.getMonth(), d.getDate()).toISOString().split('T')[0]; }
+    function toLocalDateStr(iso){ return new Date(iso).toLocaleDateString(); }
+    function ensureDateInput(el){ if(!el.value) el.value = todayISO(); }
+
+    // ---------- UI refs ----------
+    const workType = $('workType'), workDuration = $('workDuration'), workCalories = $('workCalories'), workDate = $('workDate');
+    const mealName = $('mealName'), mealCalories = $('mealCalories'), mealProtein = $('mealProtein'), mealCarbs = $('mealCarbs'), mealFats = $('mealFats'), mealDate = $('mealDate');
+    const goalCalories = $('goalCalories'), goalSteps = $('goalSteps'), weekStart = $('weekStart');
+    const saveWorkout = $('saveWorkout'), saveMeal = $('saveMeal'), saveSettings = $('saveSettings'), loadDemo = $('loadDemo');
+    const recentList = $('recentList'), todayLabel = $('todayLabel'), calIn = $('calIn'), calOut = $('calOut'), netKcal = $('netKcal');
+    const stepsToday = $('stepsToday'), goalDisplay = $('goalDisplay'), stepsGoalDisplay = $('stepsGoalDisplay');
+    const calChart = $('calChart'), stepChart = $('stepChart'), historyList = $('historyList');
+    const filterDate = $('filterDate'), filterBtn = $('filterBtn'), clearFilter = $('clearFilter');
+    const exportBtn = $('exportBtn'), importBtn = $('importBtn'), importFile = $('importFile'), themeToggle = $('themeToggle');
+    const clearAllBtn = $('clearAll'), loadDemoBtn = $('loadDemo');
+
+    // ---------- Init ----------
+    document.addEventListener('DOMContentLoaded', ()=>{
+      // default dates
+      workDate.value = todayISO();
+      mealDate.value = todayISO();
+      filterDate.value = todayISO();
+      // load settings to UI
+      $('goalCalories').value = store.settings.caloriesGoal || 2000;
+      $('goalSteps').value = store.settings.stepsGoal || 8000;
+      $('weekStart').value = store.settings.weekStart ?? 1;
+      // render
+      renderDashboard();
+      renderRecent();
+      renderCharts();
+      renderHistory();
+      // bind events
+      saveWorkout.addEventListener('click', onSaveWorkout);
+      saveMeal.addEventListener('click', onSaveMeal);
+      saveSettings.addEventListener('click', onSaveSettings);
+      loadDemo.addEventListener('click', loadDemoData);
+      filterBtn.addEventListener('click', onFilter);
+      clearFilter.addEventListener('click', ()=>{ filterDate.value=''; renderHistory(); });
+      exportBtn.addEventListener('click', onExport);
+      importBtn.addEventListener('click', ()=> importFile.click());
+      importFile.addEventListener('change', onImport);
+      themeToggle.addEventListener('click', onToggleTheme);
+      clearAllBtn.addEventListener('click', onClearAll);
+      // step input quick demo (user can edit storage directly or extend UI)
+      stepsToday.textContent = store.steps[todayISO()] || 0;
+      goalDisplay.textContent = store.settings.caloriesGoal || 0;
+      stepsGoalDisplay.textContent = store.settings.stepsGoal || 0;
+      todayLabel.textContent = new Date().toLocaleDateString();
+    });
+
+    // ---------- Add / Save ----------
+    function onSaveWorkout(){
+      ensureDateInput(workDate);
+      const dur = parseInt(workDuration.value) || 0;
+      const cal = parseInt(workCalories.value) || 0;
+      if(!dur || !cal){ alert('Enter duration and calories burned'); return; }
+      const entry = { id: uid('wrk'), date: workDate.value, type: workType.value, durationMin: dur, calories: cal, createdAt: new Date().toISOString() };
+      store.workouts.push(entry); saveStore();
+      workDuration.value=''; workCalories.value='';
+      renderRecent(); renderDashboard(); renderCharts(); renderHistory();
+    }
+
+    function onSaveMeal(){
+      ensureDateInput(mealDate);
+      const name = mealName.value.trim() || 'Meal';
+      const cal = parseInt(mealCalories.value) || 0;
+      const protein = parseInt(mealProtein.value) || 0;
+      const carbs = parseInt(mealCarbs.value) || 0;
+      const fats = parseInt(mealFats.value) || 0;
+      if(cal <= 0){ alert('Enter calories for the meal'); return; }
+      const m = { id: uid('meal'), date: mealDate.value, name, calories: cal, protein, carbs, fats, createdAt: new Date().toISOString() };
+      store.meals.push(m); saveStore();
+      mealName.value=''; mealCalories.value=''; mealProtein.value=''; mealCarbs.value=''; mealFats.value='';
+      renderRecent(); renderDashboard(); renderCharts(); renderHistory();
+    }
+
+    function onSaveSettings(){
+      const cg = parseInt(goalCalories.value) || 2000;
+      const sg = parseInt(goalSteps.value) || 8000;
+      const ws = parseInt(weekStart.value) || 1;
+      store.settings.caloriesGoal = cg; store.settings.stepsGoal = sg; store.settings.weekStart = ws;
+      saveStore();
+      goalDisplay.textContent = cg; stepsGoalDisplay.textContent = sg;
+      alert('Settings saved');
+      renderDashboard(); renderCharts();
+    }
+
+    // ---------- Render Recent ----------
+    function renderRecent(){
+      recentList.innerHTML = '';
+      const combined = [];
+      store.workouts.slice(-20).forEach(w=> combined.push({type:'workout', item:w}));
+      store.meals.slice(-20).forEach(m=> combined.push({type:'meal', item:m}));
+      // sort by createdAt desc
+      combined.sort((a,b)=> new Date(b.item.createdAt) - new Date(a.item.createdAt));
+      combined.slice(0,12).forEach(c=>{
+        const div = document.createElement('div'); div.className='entry';
+        if(c.type === 'workout'){
+          div.innerHTML = `<div>
+            <strong>${escapeHtml(c.item.type)}</strong>
+            <div class="meta">${c.item.durationMin} min • ${c.item.calories} kcal • ${toLocalDateStr(c.item.date)}</div>
+          </div>
+          <div><button class="ghost" onclick="deleteWorkout('${c.item.id}')">Del</button></div>`;
+        }else{
+          div.innerHTML = `<div>
+            <strong>${escapeHtml(c.item.name)}</strong>
+            <div class="meta">${c.item.calories} kcal • P:${c.item.protein} C:${c.item.carbs} F:${c.item.fats} • ${toLocalDateStr(c.item.date)}</div>
+          </div>
+          <div><button class="ghost" onclick="deleteMeal('${c.item.id}')">Del</button></div>`;
+        }
+        recentList.appendChild(div);
+      });
+    }
+
+    // ---------- Dashboard Calculations ----------
+    function renderDashboard(){
+      const today = todayISO();
+      // calories in
+      const mealsToday = store.meals.filter(m => m.date === today);
+      const caloriesIn = mealsToday.reduce((s,m)=>s+m.calories,0);
+      // calories out
+      const workoutsToday = store.workouts.filter(w => w.date === today);
+      const caloriesOut = workoutsToday.reduce((s,w)=>s+w.calories,0);
+      // steps
+      const steps = store.steps[today] || 0;
+      // net kcal = in - out
+      const net = caloriesIn - caloriesOut;
+      $('calIn').textContent = caloriesIn + ' kcal';
+      $('calOut').textContent = caloriesOut + ' kcal';
+      $('netKcal').textContent = (net) + ' kcal';
+      $('stepsToday').textContent = steps;
+      $('goalDisplay').textContent = (store.settings.caloriesGoal || 0) + ' kcal';
+      $('stepsGoalDisplay').textContent = (store.settings.stepsGoal || 0);
+      // highlight if over/under goal (simple)
+      if(caloriesIn > store.settings.caloriesGoal){
+        $('calIn').style.color = 'var(--bad)';
+      } else $('calIn').style.color = '';
+      if(caloriesOut >= 0) $('calOut').style.color = '';
+    }
+
+    // ---------- Charts (Canvas) ----------
+    function renderCharts(){
+      drawCalChart();
+      drawStepChart();
+    }
+
+    // draw 7-day calories in vs out
+    function drawCalChart(){
+      const ctx = calChart.getContext('2d'); ctx.clearRect(0,0,calChart.width, calChart.height);
+      const days = getLastNDays(7);
+      // compute arrays
+      const inArr = days.map(d => store.meals.filter(m=>m.date===d).reduce((s,m)=>s+m.calories,0));
+      const outArr = days.map(d => store.workouts.filter(w=>w.date===d).reduce((s,w)=>s+w.calories,0));
+      // draw simple bar + line combo
+      const w = calChart.width, h = calChart.height, pad = 40;
+      const maxVal = Math.max(...inArr.concat(outArr), 200);
+      const barW = (w - pad*2) / days.length * 0.35;
+      ctx.font = '12px Inter, sans-serif';
+      // draw axes labels
+      ctx.fillStyle = getComputedStyle(document.body).color;
+      days.forEach((d,i)=>{
+        const x = pad + i*((w-pad*2)/days.length) + ((w-pad*2)/days.length - barW*2)/2;
+        // in bar
+        const inH = (inArr[i]/maxVal) * (h - pad*2);
+        ctx.fillStyle = '#f0f9ff';
+        ctx.fillRect(x, h - pad - inH, barW, inH);
+        // out bar
+        ctx.fillStyle = '#fff7ed';
+        ctx.fillRect(x + barW + 4, h - pad - (outArr[i]/maxVal)*(h-pad*2), barW, (outArr[i]/maxVal)*(h-pad*2));
+        // labels
+        ctx.fillStyle = getComputedStyle(document.body).color;
+        ctx.fillText(new Date(d).toLocaleDateString(undefined,{weekday:'short'}), x, h - 6);
+      });
+      // legend
+      ctx.fillStyle = '#0369a1'; ctx.fillRect(w-120, 8, 12, 8); ctx.fillStyle = getComputedStyle(document.body).color; ctx.fillText('Calories In', w-100, 16);
+      ctx.fillStyle = '#ea580c'; ctx.fillRect(w-120, 26, 12, 8); ctx.fillStyle = getComputedStyle(document.body).color; ctx.fillText('Calories Out', w-100, 34);
+    }
+
+    // draw steps chart (weekly bar)
+    function drawStepChart(){
+      const ctx = stepChart.getContext('2d'); ctx.clearRect(0,0,stepChart.width, stepChart.height);
+      const days = getLastNDays(7);
+      const arr = days.map(d => store.steps[d] || 0);
+      const w = stepChart.width, h = stepChart.height, pad = 30;
+      const maxVal = Math.max(...arr, store.settings.stepsGoal || 8000, 1000);
+      const barW = (w - pad*2) / days.length * 0.7;
+      ctx.font = '12px Inter, sans-serif';
+      arr.forEach((v,i)=>{
+        const x = pad + i*((w-pad*2)/days.length) + ((w-pad*2)/days.length - barW)/2;
+        const barH = (v / maxVal) * (h - pad*1.8);
+        ctx.fillStyle = '#eef2ff';
+        ctx.fillRect(x, h - pad - barH, barW, barH);
+        ctx.fillStyle = getComputedStyle(document.body).color;
+        ctx.fillText(Math.round(v), x, h - pad - barH - 6);
+        ctx.fillText(new Date(days[i]).toLocaleDateString(undefined,{weekday:'short'}), x, h - 6);
+      });
+      // target line
+      const tg = store.settings.stepsGoal || 8000;
+      ctx.strokeStyle = '#10b981'; ctx.beginPath();
+      const y = h - pad - (tg / maxVal) * (h - pad*1.8);
+      ctx.moveTo(pad, y); ctx.lineTo(w - pad, y); ctx.stroke();
+      ctx.fillStyle = getComputedStyle(document.body).color; ctx.fillText('Goal: '+tg, w-60, y-6);
+    }
+
+    function getLastNDays(n){
+      const arr = []; for(let i=n-1;i>=0;i--){ const d=new Date(); d.setDate(d.getDate()-i); arr.push(todayISO(d)); } return arr;
+    }
+
+    // ---------- History & Filters ----------
+    function renderHistory(filterIso){
+      historyList.innerHTML = '';
+      const iso = filterIso || filterDate.value || todayISO();
+      const meals = store.meals.filter(m => m.date === iso);
+      const works = store.workouts.filter(w => w.date === iso);
+      const rows = [];
+      meals.forEach(m => rows.push({type:'meal',item:m, time: m.createdAt}));
+      works.forEach(w => rows.push({type:'workout',item:w, time: w.createdAt}));
+      rows.sort((a,b)=> new Date(b.time) - new Date(a.time));
+      if(rows.length === 0) historyList.innerHTML = '<div class="small">No logs for this day</div>';
+      rows.forEach(r=>{
+        const div = document.createElement('div'); div.style.padding='10px'; div.style.borderBottom = '1px solid rgba(15,23,42,0.04)';
+        if(r.type === 'meal'){
+          div.innerHTML = `<strong>${escapeHtml(r.item.name)}</strong> • ${r.item.calories} kcal • P:${r.item.protein} C:${r.item.carbs} F:${r.item.fats}`;
+          div.innerHTML += ` <div style="float:right"><button class="ghost" onclick="deleteMeal('${r.item.id}')">Del</button></div>`;
+        }else{
+          div.innerHTML = `<strong>${escapeHtml(r.item.type)}</strong> • ${r.item.durationMin} min • ${r.item.calories} kcal`;
+          div.innerHTML += ` <div style="float:right"><button class="ghost" onclick="deleteWorkout('${r.item.id}')">Del</button></div>`;
+        }
+        historyList.appendChild(div);
+      });
+    }
+
+    function onFilter(){
+      if(!filterDate.value) return alert('Pick a date to filter');
+      renderHistory(filterDate.value);
+    }
+
+    // ---------- Delete functions ----------
+    function deleteWorkout(id){
+      store.workouts = store.workouts.filter(w => w.id !== id); saveStore(); renderRecent(); renderDashboard(); renderCharts(); renderHistory();
+    }
+    function deleteMeal(id){
+      store.meals = store.meals.filter(m => m.id !== id); saveStore(); renderRecent(); renderDashboard(); renderCharts(); renderHistory();
+    }
+
+    // ---------- Export / Import ----------
+    function onExport(){
+      const data = JSON.stringify(store, null, 2);
+      const blob = new Blob([data], {type: 'application/json'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href = url; a.download = 'fitsphere-export.json'; a.click();
+      URL.revokeObjectURL(url);
+    }
+    function onImport(e){
+      const f = importFile.files[0];
+      if(!f) return;
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        try{
+          const obj = JSON.parse(ev.target.result);
+          if(!obj) throw new Error('Invalid file');
+          // simple merge with existing (append)
+          if(confirm('Merge imported data with existing? OK = Merge, Cancel = Replace')){
+            store.workouts = mergeById(store.workouts, obj.workouts || []);
+            store.meals = mergeById(store.meals, obj.meals || []);
+            store.steps = {...(store.steps||{}), ...(obj.steps||{})};
+            store.settings = {...(store.settings||{}), ...(obj.settings||{})};
+          } else {
+            store = { workouts: obj.workouts||[], meals: obj.meals||[], steps: obj.steps||{}, settings: obj.settings||{ caloriesGoal:2000, stepsGoal:8000 } };
+          }
+          saveStore(); renderRecent(); renderDashboard(); renderCharts(); renderHistory(); alert('Import complete');
+        }catch(err){ alert('Import failed: ' + err.message); }
+      };
+      reader.readAsText(f);
+    }
+
+    function mergeById(orig, imp){
+      const map = {};
+      orig.forEach(o => map[o.id] = o);
+      imp.forEach(i => map[i.id] = i);
+      return Object.values(map);
+    }
+
+    // ---------- Theme toggle ----------
+    function onToggleTheme(){
+      const root = document.documentElement;
+      const isDark = root.getAttribute('data-theme') === 'dark';
+      root.setAttribute('data-theme', isDark ? 'light' : 'dark');
+      themeToggle.textContent = isDark ? 'Dark' : 'Light';
+    }
+
+    // ---------- Clear Data ----------
+    function onClearAll(){
+      if(confirm('Clear all FitSphere data (this will delete workouts, meals, steps & settings)?')){
+        localStorage.removeItem(STORAGE_KEY);
+        store = loadStore();
+        renderRecent(); renderDashboard(); renderCharts(); renderHistory();
+        alert('All data cleared');
+      }
+    }
+
+    // ---------- Demo data ----------
+    function loadDemoData(){
+      if(!confirm('Load demo data? This will append demo items to your current data.')) return;
+      // add sample meals and workouts for last 7 days
+      const days = getLastNDays(7);
+      days.forEach((d, i)=>{
+        store.meals.push({ id: uid('meal'), date: d, name: 'Meal ' + (i+1), calories: 1800 + i*50, protein: 40+i*2, carbs: 210+i*3, fats: 50+i, createdAt: new Date().toISOString() });
+        store.workouts.push({ id: uid('wrk'), date: d, type: ['Run','Bike','Strength','Walk','HIIT','Yoga','Run'][i%7], durationMin: 30 + i*5, calories: 250 + i*20, createdAt: new Date().toISOString() });
+        store.steps[d] = (5000 + i*600);
+      });
+      saveStore();
+      renderRecent(); renderDashboard(); renderCharts(); renderHistory();
+      alert('Demo data loaded');
+    }
+
+    // ---------- Utilities ----------
+    function escapeHtml(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;'); }
+
+    // Expose delete from inline onclick
+    window.deleteWorkout = deleteWorkout;
+    window.deleteMeal = deleteMeal;
+    window.loadDemoData = loadDemoData;
+    window.renderHistory = renderHistory;
+    window.renderRecent = renderRecent;
+    window.renderDashboard = renderDashboard;
+
+    // Render initial charts & data
+    // small refresh every minute in case of time change
+    setInterval(()=>{ renderDashboard(); renderCharts(); }, 60000);
+
+  </script>
+</body>
+</html>
